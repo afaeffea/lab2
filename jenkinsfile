@@ -1,0 +1,74 @@
+pipeline {
+    agent any
+
+    environment {
+    IMAGE_NAME = "2246020988/nginx-app"
+    IMAGE_TAG = "latest"
+}
+
+stages {
+    
+    stage('Checkout') {
+        steps {
+            checkout scm
+        }
+    }
+
+    stage('Verify Files') {
+        steps {
+            bat 'dir'
+        }
+    }
+
+    stage('Build Docker Image') {
+        steps {
+            script {
+                bat "docker build -t %IMAGE_NAME%:%IMAGE_TAG% ."
+            }
+        }
+    }
+
+    stage('Test Container') {
+        steps {
+            script {
+                bat "docker run -d --name test-nginx -p 8081:80 %IMAGE_NAME%:%IMAGE_TAG%"
+                bat "curl http://localhost:8081"
+                bat "docker stop test-nginx"
+                bat "docker rm test-nginx"
+            }
+        }
+    }
+
+    stage('Push to Registry') {
+        steps {
+            script {
+                bat "docker login -u 2246020988 -p BQ758af.%%"
+                bat "docker push %IMAGE_NAME%:%IMAGE_TAG%"
+            }
+        }
+    }
+
+    stage('Deploy') {
+        steps {
+            script {
+                bat "docker stop nginx-app || exit 0"
+                bat "docker rm nginx-app || exit 0"
+                bat "docker run -d --name nginx-app -p 80:80 %IMAGE_NAME%:%IMAGE_TAG%"
+            }
+        }
+    }
+
+}
+
+post {
+    always {
+        echo 'Pipeline completed'
+    }
+    success {
+        echo 'Build succeeded!'
+    }
+    failure {
+        echo 'Build failed!'
+    }
+}
+}
