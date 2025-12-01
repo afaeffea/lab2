@@ -2,74 +2,108 @@ pipeline {
     agent any
 
     environment {
-    IMAGE_NAME = "2246020988/nginx-app"
-    IMAGE_TAG = "latest"
-}
-
-stages {
-    
-    stage('Checkout') {
-        steps {
-            checkout scm
-        }
+        // Базовое имя образа
+        IMAGE_NAME = "2246020988/nginx-app"
+        // ID учетных данных, созданных в Jenkins (Manage Jenkins -> Credentials)
+        DOCKER_CREDS_ID = "docker-hub-creds" 
     }
 
-    stage('Verify Files') {
-        steps {
-            bat 'dir'
+    stages {
+        stage('Initialize Git Flow') {
+            steps {
+                script {
+                    // Логика Git Flow
+                    if (env.BRANCH_NAME == 'main') {
+                        env.IMAGE_TAG = "latest"
+                        env.CONTAINER_NAME = "nginx-app-prod"
+                        env.HOST_PORT = "80"
+                    } else if (env.BRANCH_NAME == 'dev') {
+                        env.IMAGE_TAG = "dev-${env.BUILD_NUMBER}"
+                        env.CONTAINER_NAME = "nginx-app-dev"
+                        env.HOST_PORT = "8082" // Используем другой порт для dev
+                    } else {
+                        // Для любых других веток (feature и т.д.)
+                        env.IMAGE_TAG = "feature-${env.BUILD_NUMBER}"
+                        env.CONTAINER_NAME = "nginx-app-feature"
+                        env.HOST_PORT = "8083"
+                    }
+                    echo "Branch: ${env.BRANCH_NAME}"
+                    echo "Building Tag: ${env.IMAGE_TAG}"
+                    echo "Deploying to Port: ${env.HOST_PORT}"
+                }
+            }
         }
-    }
 
-    stage('Build Docker Image') {
-        steps {
-            script {
-                bat "docker build -t %IMAGE_NAME%:%IMAGE_TAG% ."
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+
+        stage('Build Docker Image') {
+            steps {
+                script {
+                    bat "docker build -t %IMAGE_NAME%:%IMAGE_TAG% ."
+                }
+            }
+        }
+
+        stage('Test Container') {
+            steps {
+                script {
+                    // Запуск временного контейнера для теста
+                    def testName = "test-nginx-${env.BUILD_NUMBER}"
+                    try {
+                        bat "docker run -d --name %testName% -p 8081:80 %IMAGE_NAME%:%IMAGE_TAG%"
+                        // Небольшая пауза, чтобы nginx успел стартовать
+                        sleep(5) 
+                        bat "curl http://localhost:8081"
+                    } finally {
+                        // Очистка тестового контейнера даже если тест упал
+                        bat "docker stop %testName% || exit 0"
+                        bat "docker rm %testName% || exit 0"
+                    }
+                }
+            }
+        }
+
+        stage('Push to Registry') {
+            steps {
+                script {
+                    // Используем безопасный вход через Jenkins Credentials
+                    withCredentials([usernamePassword(credentialsId: "${DOCKER_CREDS_ID}", passwordVariable: 'DOCKER_PASS', usernameVariable: 'DOCKER_USER')]) {
+                        bat 'docker login -u %DOCKER_USER% -p %DOCKER_PASS%'
+                        bat "docker push %IMAGE_NAME%:%IMAGE_TAG%"
+                    }
+                }
+            }
+        }
+
+        stage('Deploy') {
+            steps {
+                script {
+                    echo "Deploying ${env.BRANCH_NAME} version..."
+                    
+                    // Останавливаем старый контейнер (игнорируем ошибку, если его нет)
+                    bat "docker stop %CONTAINER_NAME% || exit 0"
+                    bat "docker rm %CONTAINER_NAME% || exit 0"
+                    
+                    // Запускаем новый на соответствующем порту
+                    bat "docker run -d --name %CONTAINER_NAME% -p %HOST_PORT%:80 %IMAGE_NAME%:%IMAGE_TAG%"
+                }
             }
         }
     }
 
-
-    stage('Test Container') {
-        steps {
-            script {
-                bat "docker run -d --name test-nginx -p 8081:80 %IMAGE_NAME%:%IMAGE_TAG%"
-                bat "curl http://localhost:8081"
-                bat "docker stop test-nginx"
-                bat "docker rm test-nginx"
-            }
+    post {
+        always {
+            echo "Pipeline for branch ${env.BRANCH_NAME} completed."
+        }
+        success {
+            echo 'Build and Deploy succeeded!'
+        }
+        failure {
+            echo 'Build failed!'
         }
     }
-
-    stage('Push to Registry') {
-        steps {
-            script {
-                bat "docker login -u 2246020988 -p BQ758af.%%"
-                bat "docker push %IMAGE_NAME%:%IMAGE_TAG%"
-            }
-        }
-    }
-
-    stage('Deploy') {
-        steps {
-            script {
-                bat "docker stop nginx-app || exit 0"
-                bat "docker rm nginx-app || exit 0"
-                bat "docker run -d --name nginx-app -p 80:80 %IMAGE_NAME%:%IMAGE_TAG%"
-            }
-        }
-    }
-
-}
-
-post {
-    always {
-        echo 'Pipeline completed'
-    }
-    success {
-        echo 'Build succeeded!'
-    }
-    failure {
-        echo 'Build failed!'
-    }
-}
 }
