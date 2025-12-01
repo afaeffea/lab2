@@ -28,7 +28,6 @@ stages {
         }
     }
 
-
     stage('Test Container') {
         steps {
             script {
