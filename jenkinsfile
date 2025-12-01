@@ -28,10 +28,6 @@ pipeline {
                         env.IMAGE_TAG = "dev-${env.BUILD_NUMBER}"
                         env.CONTAINER_NAME = "nginx-app-dev"
                         env.HOST_PORT = "8082" 
-                    } else {
-                        env.IMAGE_TAG = "feature-${env.BUILD_NUMBER}"
-                        env.CONTAINER_NAME = "nginx-app-feature"
-                        env.HOST_PORT = "8083"
                     }
                     
                     echo "Building Tag: ${env.IMAGE_TAG}"
