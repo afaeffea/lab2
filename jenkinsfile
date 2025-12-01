@@ -7,39 +7,46 @@ pipeline {
     }
 
     stages {
+        stage('Checkout') {
+            steps {
+                // Сначала делаем Checkout, чтобы Jenkins узнал о ветках
+                checkout scm
+            }
+        }
+
         stage('Initialize Git Flow') {
             steps {
                 script {
-                    if (env.BRANCH_NAME == 'main') {
+                    // 1. Пытаемся определить ветку. 
+                    // Если BRANCH_NAME нет (обычный Pipeline), берем из GIT_BRANCH, или ставим 'main' по умолчанию
+                    def currentBranch = env.BRANCH_NAME ?: env.GIT_BRANCH?.tokenize('/')?.last() ?: 'main'
+                    
+                    echo "Detected Branch: ${currentBranch}"
+
+                    if (currentBranch == 'main' || currentBranch == 'master') {
                         env.IMAGE_TAG = "latest"
                         env.CONTAINER_NAME = "nginx-app-prod"
                         env.HOST_PORT = "80"
-                    } else if (env.BRANCH_NAME == 'dev') {
+                    } else if (currentBranch == 'dev') {
                         env.IMAGE_TAG = "dev-${env.BUILD_NUMBER}"
                         env.CONTAINER_NAME = "nginx-app-dev"
-                        env.HOST_PORT = "8082"
+                        env.HOST_PORT = "8082" 
                     } else {
                         env.IMAGE_TAG = "feature-${env.BUILD_NUMBER}"
                         env.CONTAINER_NAME = "nginx-app-feature"
                         env.HOST_PORT = "8083"
                     }
-                    echo "Branch: ${env.BRANCH_NAME}"
+                    
                     echo "Building Tag: ${env.IMAGE_TAG}"
-                    echo "Deploying to Port: ${env.HOST_PORT}"
                 }
-            }
-        }
-
-        stage('Checkout') {
-            steps {
-                checkout scm
             }
         }
 
         stage('Build Docker Image') {
             steps {
                 script {
-                    bat "docker build -t %IMAGE_NAME%:%IMAGE_TAG% ."
+                    // Используем ${} для подстановки переменных — это работает всегда
+                    bat "docker build -t ${env.IMAGE_NAME}:${env.IMAGE_TAG} ."
                 }
             }
         }
@@ -49,12 +56,13 @@ pipeline {
                 script {
                     def testName = "test-nginx-${env.BUILD_NUMBER}"
                     try {
-                        bat "docker run -d --name %testName% -p 8081:80 %IMAGE_NAME%:%IMAGE_TAG%"
+                        // ВАЖНО: Используем ${testName}, а не %testName%
+                        bat "docker run -d --name ${testName} -p 8081:80 ${env.IMAGE_NAME}:${env.IMAGE_TAG}"
                         sleep(5) 
                         bat "curl http://localhost:8081"
                     } finally {
-                        bat "docker stop %testName% || exit 0"
-                        bat "docker rm %testName% || exit 0"
+                        bat "docker stop ${testName} || exit 0"
+                        bat "docker rm ${testName} || exit 0"
                     }
                 }
             }
@@ -63,9 +71,10 @@ pipeline {
         stage('Push to Registry') {
             steps {
                 script {
-                    withCredentials([usernamePassword(credentialsId: "${DOCKER_CREDS_ID}", passwordVariable: 'DOCKER_PASS', usernameVariable: 'DOCKER_USER')]) {
-                        bat 'docker login -u %DOCKER_USER% -p %DOCKER_PASS%'
-                        bat "docker push %IMAGE_NAME%:%IMAGE_TAG%"
+                    withCredentials([usernamePassword(credentialsId: "${env.DOCKER_CREDS_ID}", passwordVariable: 'DOCKER_PASS', usernameVariable: 'DOCKER_USER')]) {
+                        // Здесь %DOCKER_USER% ок, так как это переменные среды, но лучше везде использовать ${} для единообразия
+                        bat "docker login -u ${env.DOCKER_USER} -p ${env.DOCKER_PASS}"
+                        bat "docker push ${env.IMAGE_NAME}:${env.IMAGE_TAG}"
                     }
                 }
             }
@@ -74,12 +83,10 @@ pipeline {
         stage('Deploy') {
             steps {
                 script {
-                    echo "Deploying ${env.BRANCH_NAME} version..."
-                    
-                    bat "docker stop %CONTAINER_NAME% || exit 0"
-                    bat "docker rm %CONTAINER_NAME% || exit 0"
-                    
-                    bat "docker run -d --name %CONTAINER_NAME% -p %HOST_PORT%:80 %IMAGE_NAME%:%IMAGE_TAG%"
+                    echo "Deploying..."
+                    bat "docker stop ${env.CONTAINER_NAME} || exit 0"
+                    bat "docker rm ${env.CONTAINER_NAME} || exit 0"
+                    bat "docker run -d --name ${env.CONTAINER_NAME} -p ${env.HOST_PORT}:80 ${env.IMAGE_NAME}:${env.IMAGE_TAG}"
                 }
             }
         }
@@ -87,13 +94,10 @@ pipeline {
 
     post {
         always {
-            echo "Pipeline for branch ${env.BRANCH_NAME} completed."
-        }
-        success {
-            echo 'Build and Deploy succeeded!'
+            echo "Pipeline completed."
         }
         failure {
-            echo 'Build failed!'
+            echo "Build failed!"
         }
     }
 }
