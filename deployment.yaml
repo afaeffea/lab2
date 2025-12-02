@@ -17,3 +17,7 @@ spec:
         image: 2246020988/nginx-app:latest  
         ports:
         - containerPort: 80
+        resources:          
+          limits:
+            cpu: "500m"     
+            memory: "128Mi"
